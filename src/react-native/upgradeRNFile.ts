@@ -1,5 +1,7 @@
 import type { FileData, AIMessage, MessageParam } from '../types'
 import type { CLIOptions, FnCall } from '../types'
+import { AgentTask, AgentResponse } from '../types/agent'
+import { waitForAgentResponse, processAgentResponse } from '../utils/agentHandler'
 import { filesystem, prompt, print } from 'gluegun'
 import { hide, spin, stop, done } from '../utils/spin'
 import { br } from '../utils/printing'
@@ -18,7 +20,7 @@ import { menuSkipOrUpgrade } from '../utils/menuSkipOrUpgrade'
 
 type UpgradeFileOptions = {
   fileData: FileData
-  options: CLIOptions
+  options: CLIOptions & { agentMode?: boolean }
   currentVersion: string
   targetVersion: string
   generalPrompt: string
@@ -96,17 +98,53 @@ export async function upgradeFile({
       await new Promise((resolve) => setTimeout(resolve, 2500))
       log(`Using cached response for ${fileData.path}`)
     } else {
-      aiMessage = await chatGPTPrompt({ functions, messages, model: 'gpt-4-1106-preview' })
+      if (options.agentMode) {
+        const task: AgentTask = {
+          taskId: `upgrade-${fileData.path.replace(/[^a-zA-Z0-9]/g, '-')}-${Date.now()}`,
+          type: 'upgrade-file',
+          file: {
+            path: fileData.path,
+            currentContents: sourceFileContents,
+            diff: fileData.diff,
+          },
+          prompts: {
+            orientation,
+            convertPrompt,
+            admonishments,
+            generalPrompt: generalPrompt || '',
+          },
+          metadata: {
+            fromVersion: currentVersion,
+            toVersion: targetVersion,
+          },
+        };
 
-      if (!aiMessage) return stop('🙈', `No response from AI.`)
+        // Output task to stdout for agent to process
+        console.log('---AGENT-TASK-START---');
+        console.log(JSON.stringify(task, null, 2));
+        console.log('---AGENT-TASK-END---');
 
-      // check for too_many_requests, context_length_exceeded, etc
-      const errorResult = await checkAIResponseForError({ aiResponse: aiMessage, sourceFileContents, fileData })
-      if (errorResult.next === 'retry') continue
-      if (errorResult.next === 'skip') return { userWantsToExit: false }
+        // Wait for agent response
+        const response = await waitForAgentResponse(task.taskId);
+        
+        // Process the response
+        await processAgentResponse(response, fileData, sourceFileContents);
+        
+        // Skip the rest of the loop since we're in agent mode
+        return { userWantsToExit: false };
+      } else {
+        aiMessage = await chatGPTPrompt({ functions, messages, model: 'gpt-4-1106-preview' })
 
-      if (options.cacheFile) {
-        await saveCachedResponse<AIMessage>(options.cacheFile, fileData.path, aiMessage)
+        if (!aiMessage) return stop('🙈', `No response from AI.`)
+
+        // check for too_many_requests, context_length_exceeded, etc
+        const errorResult = await checkAIResponseForError({ aiResponse: aiMessage, sourceFileContents, fileData })
+        if (errorResult.next === 'retry') continue
+        if (errorResult.next === 'skip') return { userWantsToExit: false }
+
+        if (options.cacheFile) {
+          await saveCachedResponse<AIMessage>(options.cacheFile, fileData.path, aiMessage)
+        }
       }
     }
 

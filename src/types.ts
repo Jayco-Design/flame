@@ -38,6 +38,7 @@ export type CLIOptions = {
   to?: string
   help?: boolean
   costs?: boolean
+  agentMode?: boolean
 }
 
 export type FileData = {

@@ -8,6 +8,7 @@ import { fetchRNDiff } from '../../react-native/fetchRNDiff'
 import { isFileIgnored } from '../../utils/isFileIgnored'
 import { upgradeFile } from '../../react-native/upgradeRNFile'
 import { CLIOptions } from '../../types'
+import * as fs from 'fs'
 import { helpUpgradeRN } from '../../utils/helpUpgradeRN'
 import { checkOpenAIKey, getTotalCosts } from '../../ai/openai/openai'
 
@@ -25,7 +26,21 @@ const command: GluegunCommand = {
     const { colors } = print
     const { red, cyan, white, bold, gray } = colors
 
-    checkOpenAIKey()
+    // Add agent mode check
+    if (options.agentMode) {
+      // Create response directory
+      if (!fs.existsSync('.flame-agent-responses')) {
+        fs.mkdirSync('.flame-agent-responses')
+      }
+      
+      print.info('Running in Agent Mode')
+      print.info('Tasks will be output for external AI agent processing')
+    }
+
+    // Skip OpenAI key check in agent mode
+    if (!options.agentMode) {
+      checkOpenAIKey()
+    }
 
     // Retrieve the path of the folder to upgrade, default current folder.
     const dir = parameters.first || './'
@@ -42,7 +57,7 @@ const command: GluegunCommand = {
     flameHeader()
 
     info('App:', filesystem.path(dir))
-    info('Mode:', options.interactive ? `Interactive` : `Upgrade`)
+    info('Mode:', options.agentMode ? `Agent` : options.interactive ? `Interactive` : `Upgrade`)
 
     spin('Fetching app info')
     const appInfo = await fetchRNAppInfo({ dir, options })
